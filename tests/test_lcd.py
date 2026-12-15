@@ -8,6 +8,7 @@ from nxt_python.lcd import (
     DISPLAY_BUFFER_SIZE,
     DISPLAY_MODULE_FILENAME,
     IO_MAP_WRITE_CHUNK_SIZE,
+    BrickLCD,
     LcdDisplay,
     NxtLcdIOMapAdapter,
     _encode_framebuffer,
@@ -40,6 +41,14 @@ class FakeBrick:
 
 
 class LcdDisplayTests(unittest.TestCase):
+    def test_bound_lcd_writes_text_without_repassing_brick(self) -> None:
+        brick = FakeBrick()
+
+        BrickLCD(brick).write_text("NXT", x=4, y=2)
+
+        self.assertEqual(brick.module_searches, [DISPLAY_MODULE_FILENAME])
+        self.assertEqual(sum(len(data) for _, _, data in brick.writes), DISPLAY_BUFFER_SIZE)
+
     def test_write_text_uses_brick_module_and_splits_framebuffer(self) -> None:
         brick = FakeBrick()
 

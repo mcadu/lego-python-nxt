@@ -110,6 +110,18 @@ class LcdDisplay:
         return self._io_map
 
 
+class BrickLCD:
+    def __init__(self, brick: BrickIOMapAPI) -> None:
+        self._brick = brick
+        self._display = LcdDisplay()
+
+    def clear(self) -> None:
+        self._display.clear(self._brick)
+
+    def write_text(self, text: str, x: int = 0, y: int = 0) -> None:
+        self._display.write_text(self._brick, text, x=x, y=y)
+
+
 def _encode_framebuffer(image: Image.Image) -> bytes:
     pixels = image.load()
     framebuffer = bytearray(DISPLAY_BUFFER_SIZE)
