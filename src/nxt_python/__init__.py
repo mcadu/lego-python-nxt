@@ -1,8 +1,8 @@
-from .lcd import LcdDisplay
+from .lcd import LcdDisplay, NxtLcdIOMapAdapter
 
 
 def main() -> None:
     print("Hello from nxt-python!")
 
 
-__all__ = ["LcdDisplay", "main"]
+__all__ = ["LcdDisplay", "NxtLcdIOMapAdapter", "main"]
