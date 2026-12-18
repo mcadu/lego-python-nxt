@@ -119,12 +119,13 @@ your brick has a different name. On Windows, USB communication also requires a
 compatible USB device driver; see the upstream
 [installation guide](https://ni.srht.site/nxt-python/latest/installation.html#usb).
 The physical LCD output has not been verified, and the brick's firmware may
-redraw the screen. After writing the LCD message, the example
-reads the framebuffer back from the brick and prints its pixels in the terminal
-(`#` represents a dark pixel). The read-back checks firmware memory, not the
-physical LCD; the firmware may change it during the chunked read. The example
-also polls the brick's buttons, prints each newly pressed button, and exits when
-Escape is pressed.
+redraw the screen. After writing the LCD message, the example opens a small
+Tk window (`nxt_python.viewer.BrickViewer`) that shows the framebuffer read back
+from the brick, scaled 5x, and the live state of the Escape, Right, Left, and
+Enter buttons. The read-back checks firmware memory, not the physical LCD. The
+window closes when you close it or press Escape on the brick. The viewer uses
+one background thread for all brick I/O, so it does not run alongside
+`start_monitoring()` on the same brick.
 
 Coordinates start at the top-left. Each `brick.lcd.write_text` call clears and
 redraws the display; `brick.lcd.clear()` clears it. The LCD framebuffer is
