@@ -1,3 +1,4 @@
+from threading import Lock
 from types import TracebackType
 from typing import Self
 
@@ -11,8 +12,9 @@ from .lcd import BrickLCD
 class NxtBrick:
     def __init__(self, transport: NxtTransport) -> None:
         self._transport = transport
-        self.lcd = BrickLCD(transport)
-        self.buttons = NxtButtons(transport)
+        module_search_lock = Lock()
+        self.lcd = BrickLCD(transport, module_search_lock)
+        self.buttons = NxtButtons(transport, module_search_lock)
 
     @classmethod
     def find(cls, name: str = "NXT") -> Self:

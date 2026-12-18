@@ -1,4 +1,6 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import nxt.locator
@@ -13,8 +15,11 @@ class MainTests(unittest.TestCase):
         brick = find.return_value
         brick.__enter__.return_value = brick
         monitor = brick.buttons.start_monitoring.return_value
+        brick.lcd.read_framebuffer.return_value = bytes([1]) + bytes(799)
+        output = StringIO()
 
-        main.main()
+        with redirect_stdout(output):
+            main.main()
 
         find.assert_called_once_with(name="NXT")
         brick.buttons.start_monitoring.assert_called_once_with(
@@ -22,6 +27,9 @@ class MainTests(unittest.TestCase):
             stop_on=Button.ESCAPE,
         )
         brick.lcd.write_text.assert_called_once_with("Hello, NXT!")
+        brick.lcd.read_framebuffer.assert_called_once_with()
+        self.assertIn("|#" + " " * 99 + "|", output.getvalue())
+        self.assertIn("|" + " " * 100 + "|", output.getvalue())
         monitor.join.assert_called_once_with()
         brick.__exit__.assert_called_once_with(None, None, None)
 
@@ -41,6 +49,17 @@ class MainTests(unittest.TestCase):
             main.main()
 
         brick.buttons.start_monitoring.assert_called_once()
+        brick.__exit__.assert_called_once()
+
+    @patch("main.NxtBrick.find")
+    def test_closes_connection_when_readback_fails(self, find: MagicMock) -> None:
+        brick = find.return_value
+        brick.__enter__.return_value = brick
+        brick.lcd.read_framebuffer.side_effect = OSError("read failed")
+
+        with self.assertRaisesRegex(OSError, "read failed"):
+            main.main()
+
         brick.__exit__.assert_called_once()
 
 

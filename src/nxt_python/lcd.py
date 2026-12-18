@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from threading import Lock
 from typing import Protocol
 
 from PIL import Image, ImageDraw, ImageFont
@@ -11,6 +12,7 @@ DISPLAY_MODULE_FILENAME = "Display.mod"
 DISPLAY_BUFFER_OFFSET = 119
 DISPLAY_BUFFER_SIZE = LCD_WIDTH * LCD_HEIGHT // 8
 IO_MAP_WRITE_CHUNK_SIZE = 32
+IO_MAP_READ_CHUNK_SIZE = 32
 
 
 class BrickIOMapAPI(Protocol):
@@ -22,6 +24,10 @@ class BrickIOMapAPI(Protocol):
         self, mod_id: int, offset: int, data: bytes
     ) -> tuple[int, int]: ...
 
+    def read_io_map(
+        self, mod_id: int, offset: int, size: int
+    ) -> tuple[int, bytes]: ...
+
 
 class IOMapWriter(Protocol):
     def write_io_map(self, module_name: str, offset: int, data: bytes) -> None:
@@ -29,15 +35,18 @@ class IOMapWriter(Protocol):
 
 
 class NxtLcdIOMapAdapter:
-    def __init__(self, brick: BrickIOMapAPI) -> None:
+    def __init__(
+        self, brick: BrickIOMapAPI, module_search_lock: Lock | None = None
+    ) -> None:
         self._brick = brick
-        modules = [
-            (module_id, io_map_size)
-            for name, module_id, _, io_map_size in brick.find_modules(
-                DISPLAY_MODULE_FILENAME
-            )
-            if name.casefold() == DISPLAY_MODULE_FILENAME.casefold()
-        ]
+        with module_search_lock or Lock():
+            modules = [
+                (module_id, io_map_size)
+                for name, module_id, _, io_map_size in brick.find_modules(
+                    DISPLAY_MODULE_FILENAME
+                )
+                if name.casefold() == DISPLAY_MODULE_FILENAME.casefold()
+            ]
         if not modules:
             raise LookupError(f"NXT module {DISPLAY_MODULE_FILENAME!r} was not found")
         if len(modules) > 1:
@@ -66,12 +75,25 @@ class NxtLcdIOMapAdapter:
             if response_module_id != self._module_id or written_size != len(chunk):
                 raise OSError("NXT did not write the complete LCD framebuffer chunk")
 
+    def read_framebuffer(self) -> bytes:
+        framebuffer = bytearray()
+        for start in range(0, DISPLAY_BUFFER_SIZE, IO_MAP_READ_CHUNK_SIZE):
+            size = min(IO_MAP_READ_CHUNK_SIZE, DISPLAY_BUFFER_SIZE - start)
+            response_module_id, data = self._brick.read_io_map(
+                self._module_id, DISPLAY_BUFFER_OFFSET + start, size
+            )
+            if response_module_id != self._module_id or len(data) != size:
+                raise OSError("NXT did not return the complete LCD framebuffer chunk")
+            framebuffer.extend(data)
+        return bytes(framebuffer)
+
 
 class LcdDisplay:
-    def __init__(self) -> None:
+    def __init__(self, module_search_lock: Lock | None = None) -> None:
         self._font = ImageFont.load_default(size=8)
         self._brick: BrickIOMapAPI | None = None
         self._io_map: NxtLcdIOMapAdapter | None = None
+        self._module_search_lock = module_search_lock or Lock()
 
     def clear(self, brick: BrickIOMapAPI) -> None:
         self._get_io_map(brick).write_io_map(
@@ -79,6 +101,9 @@ class LcdDisplay:
             DISPLAY_BUFFER_OFFSET,
             bytes(DISPLAY_BUFFER_SIZE),
         )
+
+    def read_framebuffer(self, brick: BrickIOMapAPI) -> bytes:
+        return self._get_io_map(brick).read_framebuffer()
 
     def write_text(
         self, brick: BrickIOMapAPI, text: str, x: int = 0, y: int = 0
@@ -106,17 +131,23 @@ class LcdDisplay:
     def _get_io_map(self, brick: BrickIOMapAPI) -> NxtLcdIOMapAdapter:
         if self._brick is not brick or self._io_map is None:
             self._brick = brick
-            self._io_map = NxtLcdIOMapAdapter(brick)
+            self._io_map = NxtLcdIOMapAdapter(brick, self._module_search_lock)
         return self._io_map
 
 
 class BrickLCD:
-    def __init__(self, brick: BrickIOMapAPI) -> None:
+    def __init__(
+        self, brick: BrickIOMapAPI, module_search_lock: Lock | None = None
+    ) -> None:
         self._brick = brick
-        self._display = LcdDisplay()
+        self._display = LcdDisplay(module_search_lock)
 
     def clear(self) -> None:
         self._display.clear(self._brick)
+
+    def read_framebuffer(self) -> bytes:
+        """Read the current LCD framebuffer from the brick."""
+        return self._display.read_framebuffer(self._brick)
 
     def write_text(self, text: str, x: int = 0, y: int = 0) -> None:
         self._display.write_text(self._brick, text, x=x, y=y)

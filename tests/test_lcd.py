@@ -1,5 +1,6 @@
 import unittest
 from collections.abc import Iterator
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -27,6 +28,8 @@ class FakeBrick:
         self.short_write = short_write
         self.module_searches: list[str] = []
         self.writes: list[tuple[int, int, bytes]] = []
+        self.framebuffer = bytearray(DISPLAY_BUFFER_SIZE)
+        self.reads: list[tuple[int, int, int]] = []
 
     def find_modules(
         self, pattern: str = "*.*"
@@ -37,7 +40,14 @@ class FakeBrick:
     def write_io_map(self, mod_id: int, offset: int, data: bytes) -> tuple[int, int]:
         self.writes.append((mod_id, offset, data))
         written = len(data) - 1 if self.short_write else len(data)
+        start = offset - DISPLAY_BUFFER_OFFSET
+        self.framebuffer[start : start + written] = data[:written]
         return mod_id, written
+
+    def read_io_map(self, mod_id: int, offset: int, size: int) -> tuple[int, bytes]:
+        self.reads.append((mod_id, offset, size))
+        start = offset - DISPLAY_BUFFER_OFFSET
+        return mod_id, bytes(self.framebuffer[start : start + size])
 
 
 class LcdDisplayTests(unittest.TestCase):
@@ -77,6 +87,27 @@ class LcdDisplayTests(unittest.TestCase):
 
         self.assertEqual(sum(len(data) for _, _, data in brick.writes), DISPLAY_BUFFER_SIZE)
         self.assertTrue(all(not any(data) for _, _, data in brick.writes))
+
+    def test_read_framebuffer_reads_written_bytes_from_brick(self) -> None:
+        brick = FakeBrick()
+        lcd = BrickLCD(brick)
+        lcd.write_text("NXT")
+        expected = bytes(brick.framebuffer)
+        self.assertTrue(any(expected))
+
+        self.assertEqual(lcd.read_framebuffer(), expected)
+        self.assertEqual(brick.module_searches, [DISPLAY_MODULE_FILENAME])
+        self.assertEqual(sum(size for _, _, size in brick.reads), DISPLAY_BUFFER_SIZE)
+        self.assertTrue(all(size <= 32 for _, _, size in brick.reads))
+
+    def test_read_framebuffer_rejects_bad_responses(self) -> None:
+        brick = FakeBrick()
+        lcd = BrickLCD(brick)
+        for response in ((42, b""), (99, bytes(32))):
+            with self.subTest(response=response):
+                with patch.object(brick, "read_io_map", return_value=response):
+                    with self.assertRaisesRegex(OSError, "framebuffer chunk"):
+                        lcd.read_framebuffer()
 
     def test_framebuffer_uses_vertical_eight_pixel_strips(self) -> None:
         image = Image.new("1", (100, 64), 1)

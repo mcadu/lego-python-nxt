@@ -1,9 +1,13 @@
 from collections.abc import Callable
 from enum import IntEnum
-from threading import Event, Thread, current_thread
+from threading import Event, Lock, Thread, current_thread
 
 from nxt.brick import Brick
-from nxt.telegram import Opcode, Telegram
+
+
+BUTTON_MODULE_FILENAME = "Button.mod"
+BUTTON_STATE_OFFSET = 32
+BUTTON_PRESSED_MASK = 0x80
 
 
 class Button(IntEnum):
@@ -14,22 +18,37 @@ class Button(IntEnum):
 
 
 class NxtButtons:
-    def __init__(self, brick: Brick) -> None:
+    def __init__(self, brick: Brick, module_search_lock: Lock | None = None) -> None:
         self._brick = brick
         self._monitor: ButtonMonitor | None = None
+        self._module_id: int | None = None
+        self._module_search_lock = module_search_lock or Lock()
 
     def is_pressed(self, button: Button) -> bool:
-        command = Telegram(Opcode.DIRECT_GET_BUTTON_STATE)
-        command.add_u8(button.value)
-        command.add_bool(False)
-        # nxt-python has no public helper for the GET_BUTTON_STATE command.
-        reply = self._brick._cmd(command)
-        reply_button_number = reply.parse_u8()
-        if reply_button_number != button.value:
-            raise RuntimeError("NXT returned the state for a different button")
-        is_pressed = reply.parse_bool()
-        reply.parse_u16()
-        return is_pressed
+        if self._module_id is None:
+            with self._module_search_lock:
+                modules = [
+                    (module_id, io_map_size)
+                    for name, module_id, _, io_map_size in self._brick.find_modules(
+                        BUTTON_MODULE_FILENAME
+                    )
+                    if name.casefold() == BUTTON_MODULE_FILENAME.casefold()
+                ]
+            if not modules:
+                raise LookupError(f"NXT module {BUTTON_MODULE_FILENAME!r} was not found")
+            if len(modules) > 1:
+                raise RuntimeError(f"multiple {BUTTON_MODULE_FILENAME!r} modules found")
+            module_id, io_map_size = modules[0]
+            if BUTTON_STATE_OFFSET + len(Button) > io_map_size:
+                raise RuntimeError("Button I/O map is too small for the button states")
+            self._module_id = module_id
+
+        module_id, data = self._brick.read_io_map(
+            self._module_id, BUTTON_STATE_OFFSET + button.value, 1
+        )
+        if module_id != self._module_id or len(data) != 1:
+            raise OSError("NXT did not return the requested button state")
+        return bool(data[0] & BUTTON_PRESSED_MASK)
 
     def start_monitoring(
         self,

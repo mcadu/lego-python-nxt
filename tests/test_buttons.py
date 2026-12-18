@@ -1,68 +1,41 @@
 import unittest
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import MagicMock, patch
-
-from nxt.telegram import Opcode, Telegram
 
 from nxt_python import BrickLCD, Button, NxtBrick, NxtButtons
 
 
 class NxtButtonsTests(unittest.TestCase):
-    def test_is_pressed_sends_button_command_and_reads_reply(self) -> None:
-        button = Button.LEFT
-        reply = Telegram(
-            Opcode.DIRECT_GET_BUTTON_STATE,
-            pkt=bytes(
-                (
-                    Telegram.TYPE_REPLY,
-                    Opcode.DIRECT_GET_BUTTON_STATE.value,
-                    0,
-                    button.value,
-                    1,
-                    0,
-                    0,
-                )
-            ),
-        )
-        reply.check_status()
+    def test_is_pressed_reads_state_and_caches_module(self) -> None:
         transport = MagicMock()
-        transport._cmd.return_value = reply
+        transport.find_modules.return_value = [("Button.mod", 123, 0, 36)]
+        transport.read_io_map.side_effect = [(123, b"\x81"), (123, b"\x01")]
+        buttons = NxtButtons(transport)
 
-        self.assertTrue(NxtButtons(transport).is_pressed(button))
+        self.assertTrue(buttons.is_pressed(Button.LEFT))
+        self.assertFalse(buttons.is_pressed(Button.RIGHT))
 
-        command = transport._cmd.call_args.args[0]
+        transport.find_modules.assert_called_once_with("Button.mod")
         self.assertEqual(
-            command.to_bytes(),
-            bytes(
-                (
-                    Telegram.TYPE_DIRECT,
-                    Opcode.DIRECT_GET_BUTTON_STATE.value,
-                    button.value,
-                    0,
-                )
-            ),
+            transport.read_io_map.call_args_list,
+            [unittest.mock.call(123, 34, 1), unittest.mock.call(123, 33, 1)],
         )
 
-    def test_is_pressed_rejects_reply_for_another_button(self) -> None:
-        reply = Telegram(
-            Opcode.DIRECT_GET_BUTTON_STATE,
-            pkt=bytes(
-                (
-                    Telegram.TYPE_REPLY,
-                    Opcode.DIRECT_GET_BUTTON_STATE.value,
-                    0,
-                    Button.ESCAPE.value,
-                    0,
-                    0,
-                    0,
-                )
-            ),
-        )
-        reply.check_status()
+    def test_is_pressed_rejects_invalid_module_or_reply(self) -> None:
         transport = MagicMock()
-        transport._cmd.return_value = reply
-
-        with self.assertRaisesRegex(RuntimeError, "different button"):
-            NxtButtons(transport).is_pressed(Button.RIGHT)
+        for modules, reply, error in [
+            ([], None, LookupError),
+            ([("Button.mod", 123, 0, 35)], None, RuntimeError),
+            ([("Button.mod", 123, 0, 36)], (456, b"\x80"), OSError),
+            ([("Button.mod", 123, 0, 36)], (123, b""), OSError),
+        ]:
+            with self.subTest(modules=modules, reply=reply):
+                transport.find_modules.return_value = modules
+                transport.read_io_map.return_value = reply
+                with self.assertRaises(error):
+                    NxtButtons(transport).is_pressed(Button.RIGHT)
 
     def test_monitor_reports_button_press_edges_until_stop_button(self) -> None:
         buttons = NxtButtons(MagicMock())
@@ -122,6 +95,47 @@ class NxtBrickTests(unittest.TestCase):
 
         self.assertFalse(monitor.is_running)
         transport.__exit__.assert_called_once_with(None, None, None)
+
+    def test_button_and_display_module_searches_do_not_overlap(self) -> None:
+        transport = MagicMock()
+        button_search_started = Event()
+        release_button_search = Event()
+        display_task_started = Event()
+        display_search_started = Event()
+
+        def find_modules(pattern: str) -> Iterator[tuple[str, int, int, int]]:
+            if pattern == "Button.mod":
+                button_search_started.set()
+                if not release_button_search.wait(2):
+                    raise TimeoutError("button search was not released")
+                return iter([("Button.mod", 123, 0, 36)])
+            display_search_started.set()
+            return iter([("Display.mod", 456, 0, 2048)])
+
+        transport.find_modules.side_effect = find_modules
+        transport.read_io_map.return_value = (123, b"\x00")
+        transport.write_io_map.side_effect = lambda module, offset, data: (
+            module,
+            len(data),
+        )
+        brick = NxtBrick(transport)
+
+        def clear_display() -> None:
+            display_task_started.set()
+            brick.lcd.clear()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            button_result = executor.submit(brick.buttons.is_pressed, Button.ESCAPE)
+            try:
+                self.assertTrue(button_search_started.wait(1))
+                display_result = executor.submit(clear_display)
+                self.assertTrue(display_task_started.wait(1))
+                self.assertFalse(display_search_started.wait(0.1))
+            finally:
+                release_button_search.set()
+            self.assertFalse(button_result.result(timeout=2))
+            display_result.result(timeout=2)
+        self.assertTrue(display_search_started.is_set())
 
 
 if __name__ == "__main__":
