@@ -1,11 +1,13 @@
 import tkinter as tk
 from dataclasses import dataclass
+from enum import Enum
 from queue import Empty, Queue
 from threading import Event, Thread
 
 from .brick import NxtBrick
 from .buttons import Button
 from .lcd import LCD_HEIGHT, LCD_WIDTH
+from .sensors import Port, Sensor
 
 PIXEL_SCALE = 5
 REFRESH_INTERVAL_MS = 50
@@ -20,6 +22,31 @@ RELEASED_COLOR = "#d9d9d9"
 class BrickSnapshot:
     framebuffer: bytes
     pressed: frozenset[Button]
+    sensors: tuple["SensorSnapshot", ...] = ()
+
+
+@dataclass(frozen=True)
+class SensorSnapshot:
+    port: Port
+    label: str
+    reading: str
+
+
+def read_sensor(sensor: Sensor[object]) -> SensorSnapshot:
+    value = sensor.value
+    if value is None:
+        reading = "Waiting" if sensor.is_running else "Stopped"
+    elif isinstance(value, bool):
+        reading = "Pressed" if value else "Released"
+    elif isinstance(value, Enum):
+        reading = value.name.title()
+    else:
+        reading = f"{value}{sensor.unit}"
+    if value is not None and not sensor.is_running:
+        reading += " (stopped)"
+    return SensorSnapshot(
+        sensor.port, f"{sensor.port.name} {type(sensor).__name__}", reading
+    )
 
 
 def framebuffer_to_pgm(framebuffer: bytes) -> bytes:
@@ -41,6 +68,7 @@ def read_snapshot(brick: NxtBrick) -> BrickSnapshot:
         pressed=frozenset(
             button for button in Button if brick.buttons.is_pressed(button)
         ),
+        sensors=tuple(read_sensor(sensor) for sensor in brick.sensors),
     )
 
 
@@ -84,6 +112,9 @@ class BrickViewer:
         }
         for label in self._button_labels.values():
             label.pack(side="left", padx=3)
+
+        self._sensor_frame = tk.Frame(self._root)
+        self._sensor_labels: dict[Port, tk.Label] = {}
 
     def run(self) -> None:
         worker = Thread(target=self._poll, name="NXT viewer poller", daemon=True)
@@ -131,6 +162,16 @@ class BrickViewer:
                 label.configure(
                     bg=PRESSED_COLOR if pressed else RELEASED_COLOR,
                     relief="sunken" if pressed else "raised",
+                )
+            for sensor in snapshot.sensors:
+                if sensor.port not in self._sensor_labels:
+                    if not self._sensor_labels:
+                        self._sensor_frame.pack(fill="x", padx=10, pady=(0, 10))
+                    label = tk.Label(self._sensor_frame, anchor="w")
+                    label.pack(fill="x")
+                    self._sensor_labels[sensor.port] = label
+                self._sensor_labels[sensor.port].configure(
+                    text=f"{sensor.label}: {sensor.reading}"
                 )
             if Button.ESCAPE in snapshot.pressed:
                 self._close()

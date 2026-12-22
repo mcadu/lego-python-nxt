@@ -2,12 +2,16 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: hello_world",
+            "name": "run uv run python main.py",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}\\hello_world.py",
+            "program": "${workspaceFolder}\\main.py",
+            "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
-            "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe"
+            "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "env": {
+                "PATH": "${workspaceFolder}\\.venv\\Lib\\site-packages\\libusb_package;${env:PATH}"
+            }
         }
     ]
 }

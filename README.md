@@ -43,6 +43,58 @@ with NxtBrick.find(name="NXT") as brick:
 monitor after that button is pressed. Polling or callback errors are raised by
 `monitor.join()` and when the brick context closes.
 
+## Use sensors with the brick viewer
+
+Create a sensor for each connected port and call `run()` to start its own
+background poller. The existing viewer displays all sensors registered with
+the brick, including sensors added after the viewer starts.
+
+```python
+from nxt_python import NxtBrick, Port, TouchSensor, UltrasonicSensor
+from nxt_python.viewer import BrickViewer
+
+with NxtBrick.find(name="NXT") as brick:
+    touch = TouchSensor(brick, Port.S1)
+    distance = UltrasonicSensor(brick, Port.S2)
+    touch.run()
+    distance.run()
+    BrickViewer(brick).run()
+```
+
+Also available are `LightSensor`, `SoundSensor`, `ColorSensor`, and
+`TemperatureSensor` (LEGO NXT digital temperature sensor, part 62840).
+The brick has four input ports (`Port.S1` through `Port.S4`); each port can
+have only one registered sensor. Light and sound readings are raw values
+from 0 to 1023, distance is in centimeters, temperature is in Celsius, and
+color is a `nxt.sensor.generic.Color.DetectedColor` enum. Touch readings are
+booleans.
+
+`sensor.value` returns the latest reading, or `None` before the first reading.
+Use `sensor.stop()` to stop a poller and `sensor.run()` to restart it. The
+optional `poll_interval` constructor argument is in seconds (default 0.1).
+The brick context stops all sensor pollers before disconnecting. A polling
+error is raised once by the viewer, `sensor.value`, `sensor.join()`, or
+`sensor.stop()`, whichever observes it first.
+
+### Touch sensor example
+
+Connect the touch sensor to port 1. In [main.py](main.py), add the import:
+
+```python
+from nxt_python import Port, TouchSensor
+```
+
+Inside `with brick:`, before `BrickViewer(brick).run()`, add:
+
+```python
+touch = TouchSensor(brick, Port.S1)
+touch.run()
+```
+
+The viewer shows **Pressed** or **Released**. In code, `touch.value` is `True`
+when pressed, `False` when released, or `None` before the first reading. The
+sensor stops automatically when the brick closes.
+
 ## How button monitoring uses a thread
 
 `brick.buttons.start_monitoring()` creates and starts one background thread. It
@@ -124,8 +176,9 @@ Tk window (`nxt_python.viewer.BrickViewer`) that shows the framebuffer read back
 from the brick, scaled 5x, and the live state of the Escape, Right, Left, and
 Enter buttons. The read-back checks firmware memory, not the physical LCD. The
 window closes when you close it or press Escape on the brick. The viewer uses
-one background thread for all brick I/O, so it does not run alongside
-`start_monitoring()` on the same brick.
+one background thread for LCD and button I/O, and each running sensor uses a
+separate poller. Do not run `start_monitoring()` alongside the viewer on the
+same brick.
 
 Coordinates start at the top-left. Each `brick.lcd.write_text` call clears and
 redraws the display; `brick.lcd.clear()` clears it. The LCD framebuffer is
