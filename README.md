@@ -115,6 +115,53 @@ The viewer shows **Pressed** or **Released**. In code, `touch.value` is `True`
 when pressed, `False` when released, or `None` before the first reading. The
 sensor stops automatically when the brick closes.
 
+### Toggle a motor with the touch sensor
+
+This example connects a touch sensor to input port 1 and a motor to output
+port A. Pressing the sensor starts the motor; pressing it again stops the
+motor. While the motor is driving, its tachometer position is printed.
+
+```python
+import time
+
+from nxt_python import Motor, MotorPort, NxtBrick, Port, TouchSensor
+
+with NxtBrick.find(name="NXT") as brick:
+    touch = TouchSensor(brick, Port.S1)
+    motor = Motor(brick, MotorPort.A)
+
+    touch.run()
+    driving = False
+    previously_pressed = False
+
+    try:
+        while True:
+            is_pressed = touch.value is True
+
+            if is_pressed and not previously_pressed:
+                driving = not driving
+                if driving:
+                    motor.run(power=75)
+                    print("Motor started")
+                else:
+                    motor.stop()
+                    print("Motor stopped")
+
+            if driving:
+                tacho = motor.get_tacho()
+                print(f"Motor position: {tacho.tacho_count}")
+
+            previously_pressed = is_pressed
+            time.sleep(0.1)
+    finally:
+        motor.stop()
+```
+
+`motor.stop()` makes the motor idle. The `previously_pressed` check detects
+a new press instead of reacting continuously while the touch sensor remains
+held. The brick context also stops the motor and touch sensor when the block
+ends.
+
 ## How button monitoring uses a thread
 
 `brick.buttons.start_monitoring()` creates and starts one background thread. It
