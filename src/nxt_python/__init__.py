@@ -1,6 +1,7 @@
 from .brick import NxtBrick
 from .buttons import Button, ButtonMonitor, NxtButtons
 from .lcd import BrickLCD, LcdDisplay, NxtLcdIOMapAdapter
+from .motors import Motor, MotorPort
 from .sensors import (
     ColorSensor,
     LightSensor,
@@ -24,6 +25,8 @@ __all__ = [
     "ColorSensor",
     "LcdDisplay",
     "LightSensor",
+    "Motor",
+    "MotorPort",
     "NxtBrick",
     "NxtButtons",
     "NxtLcdIOMapAdapter",

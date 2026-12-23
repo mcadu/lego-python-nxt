@@ -76,6 +76,26 @@ The brick context stops all sensor pollers before disconnecting. A polling
 error is raised once by the viewer, `sensor.value`, `sensor.join()`, or
 `sensor.stop()`, whichever observes it first.
 
+## Use motors
+
+Create a motor for each output port and control it through the upstream
+`nxt-python` motor implementation:
+
+```python
+from nxt_python import Motor, MotorPort, NxtBrick
+
+with NxtBrick.find(name="NXT") as brick:
+    left = Motor(brick, MotorPort.A)
+    left.run(power=75)
+    left.turn(power=75, tacho_units=360)
+    left.brake()
+```
+
+The brick has three output ports (`MotorPort.A`, `MotorPort.B`, and
+`MotorPort.C`). Each port can have only one registered motor. `run()`, `brake()`,
+`idle()`/`stop()`, `weak_turn()`, `turn()`, `reset_position()`, and `get_tacho()`
+are available. The brick context stops all registered motors before disconnecting.
+
 ### Touch sensor example
 
 Connect the touch sensor to port 1. In [main.py](main.py), add the import:
